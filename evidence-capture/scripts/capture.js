@@ -24,6 +24,10 @@
 //                                           // 下端へ移す。top / bottom で固定する。pages[].bannerPos で画面ごとにも指定できる
 //   "hold": 4000,                           // 1画面を見せる時間(ms)。枠・吹き出しを出してから暗転までの長さ。pages[].hold で画面ごとにも指定できる。
 //                                           // 吹き出しの文字数から決まる「読める長さ」(readableMs。3〜8 秒)より短い値は、その長さに延ばす
+//   "webauthn": true,                       // WebAuthn(パスキー)の仮想の認証器(CDP の WebAuthn.addVirtualAuthenticator)をつないでから開く(省略可)。
+//                                           // true で ctap2・internal・常駐鍵・本人確認ありの認証器。オブジェクトなら addVirtualAuthenticator の options に重ねる。
+//                                           // 本物の認証器が無い headless Chrome でパスキーの登録・ログインを撮るため。actions の { "webauthnReset": true } で
+//                                           // 今の認証器を外して新しい認証器につなぎ直す(同じ認証器では、登録済みとして 2 つ目の登録を断られるため)
 //   "shotAt": 300,                          // スクショを撮る時点(枠・吹き出しを出してからの ms。既定は hold と同じ)。操作の直後の状態を
 //                                           // 撮りたいときに早める。撮った後も動画は hold の残りだけ枠・吹き出しを見せてから暗転する。pages[].shotAt も可
 //   "login": {                              // 省略するとログインしない
@@ -98,7 +102,8 @@ async function gotoSettled(page, url) {
 }
 
 async function login(page, base, { url, actions, waitUrlNot, waitText }) {
-  await gotoSettled(page, toUrl(base, url));
+  // ログインの URL にトークンが入るとき(ログインリンクなど)は "${env:名前}" で渡せる
+  await gotoSettled(page, toUrl(base, resolveValue(url)));
   await runActions(page, actions);
   if (waitUrlNot) await page.waitForURL((u) => !u.href.includes(waitUrlNot), { timeout: 60000 });
   // ログイン後の画面の目印(省略可)。認可コードの交換などで戻ってから時間がかかるアプリ向け
@@ -116,8 +121,29 @@ async function pointAt(page, loc) {
   await page.evaluate(([x, y]) => window.__annot.cursorTo(x, y), [box.x + box.width / 2, box.y + box.height / 2]);
   await page.evaluate(() => window.__annot.clickMark());
 }
+// 仮想の認証器(config.webauthn)。webauthnReset で、つなぎ直すために今の認証器の ID を持っておく
+const DEFAULT_AUTHENTICATOR = {
+  protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+  isUserVerified: true, automaticPresenceSimulation: true,
+};
+const webauthn = { cdp: null, options: null, id: null };
+async function connectAuthenticator() {
+  if (webauthn.id) await webauthn.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: webauthn.id });
+  ({ authenticatorId: webauthn.id } = await webauthn.cdp.send("WebAuthn.addVirtualAuthenticator", { options: webauthn.options }));
+}
+async function setupWebauthn(context, page, spec) {
+  webauthn.cdp = await context.newCDPSession(page);
+  webauthn.options = { ...DEFAULT_AUTHENTICATOR, ...(typeof spec === "object" ? spec : {}) };
+  await webauthn.cdp.send("WebAuthn.enable");
+  await connectAuthenticator();
+}
+
 async function runActions(page, actions, { cursor, recorder, beforeResume } = {}) {
   for (const a of actions || []) {
+    if (a.webauthnReset) {
+      if (!webauthn.cdp) throw new Error('webauthnReset には config の "webauthn" が要ります');
+      await connectAuthenticator();
+    }
     // "cut": true の操作は、待ち(wait*)の間だけ録画を止めて詰める。画面の読み込みを待つだけの区間は見せる必要がないため。
     // 暗転などは挟まず、待つ前のコマと待った後のコマをそのままつなぐ
     const cut = Boolean(a.cut && recorder);
@@ -275,6 +301,7 @@ async function main() {
     if (config.profile) await page.setViewportSize(viewport);
     // 注釈は addScriptTag で注入するので、CSP でインラインのスクリプトを禁じているサイト(GitHub など)でも描けるようにする
     await (await context.newCDPSession(page)).send("Page.setBypassCSP", { enabled: true });
+    if (config.webauthn) await setupWebauthn(context, page, config.webauthn);
     const recorder = recordVideo ? await createRecorder(page, viewport) : null;
     if (config.login) await login(page, baseUrl, config.login);
 

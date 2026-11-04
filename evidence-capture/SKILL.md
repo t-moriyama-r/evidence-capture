@@ -39,6 +39,7 @@ Playwright MCP は使わない(MCP では録画できず、MCP のブラウザ�
 - **出力先・config.json はリポジトリの外の一時ディレクトリ**(Claude Code のセッション scratchpad など)に置く。証跡はコミットしない
 - パスワードなどの秘密は config に書かず、`"${env:名前}"` で環境変数から渡す(ステップE2)
 - 修正後の API を別のポートで立てて、画面はそのまま修正後の API に向けて撮るときは、config の `"apiRewrite": { "from": "https://localhost:8888/", "to": "https://localhost:8889/" }` で API の向き先だけを差し替える
+- パスキー(WebAuthn)の登録・ログインを撮るときは、config に `"webauthn": true` を書くと、CDP の仮想の認証器をつないでから開く(本物の認証器・本物の資格情報は使わない)。同じ認証器では 2 つ目の登録が断られるので、2 つ目の前に `actions` の `{ "webauthnReset": true }` でつなぎ直す。ログインリンクのようにトークンの入る `login.url` は `"${env:名前}"` で渡す
 - ログインしないと見られない外部サイトの画面(GitHub の Actions のログなど)は、config の `"profile"` にログイン済みの Chrome のプロファイルを指定して撮る(`github-attach.js login` のプロファイルを使える)。CSP でインラインのスクリプトを禁じているサイトでも注釈を描けるよう、capture.js は CSP を無視して開く
 
 ## プロジェクト固有の情報(このスキルには書かない)
