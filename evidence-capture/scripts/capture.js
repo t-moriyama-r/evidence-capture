@@ -59,6 +59,7 @@
 //                    { "blur": "セレクタ" }, { "waitEnabled": "セレクタ" }, { "waitText": "表示を待つ文字列" },
 //                    { "waitUrl": "/items/" }, { "waitUrlNot": "/login" }, { "waitFor": "セレクタ" }, { "wait": 1000 },
 //                    { "select": ["select のセレクタ", "選択肢の value"] },
+//                    { "upload": ["input[type=file]", "ファイルのパス"], "at": "ファイルを選ぶボタン(省略可)" },
 //                    { "eval": "document.title" }, { "scrollY": 400 | "bottom" }, { "goBack": true },
 //                    { "scrollTo": "セレクタ" } ]      // scrollTo はカーソルを動かさずにその要素まで画面を送る(既定は画面の中ほど。
 //                    //   "block": "start", "offset": 150 で要素の上端を画面の上から 150px に置く)
@@ -183,6 +184,12 @@ async function runActions(page, actions, { cursor, recorder, beforeResume } = {}
       if (cursor) await pointAt(page, loc);
       await loc.selectOption(String(a.select[1]));
     }
+    // ファイルを選ぶ(例: { "upload": ["input[type=file]", "/tmp/edited.csv"], "at": "text=\"ファイルを選ぶ\"" })。
+    // headless ではファイル選択のダイアログを操作できないので、入力欄へ直接ファイルを入れる。at があれば、カーソルをそのボタンへ動かして見せる
+    if (a.upload) {
+      if (cursor && a.at) await pointAt(page, page.locator(a.at).first());
+      await page.locator(a.upload[0]).first().setInputFiles(resolveValue(a.upload[1]));
+    }
     // ツールチップのようにマウスを重ねている間だけ出る表示に使う。この後の枠・吹き出し・撮影の間も重ねたまま
     if (a.hover) {
       const loc = page.locator(a.hover).first();
@@ -252,7 +259,7 @@ async function targetBoxes(page, p) {
       return [];
     }
   }), specs);
-  for (const sel of (p.actions || []).flatMap((a) => [a.click, a.fill?.[0], a.hover]).filter(Boolean)) {
+  for (const sel of (p.actions || []).flatMap((a) => [a.click, a.fill?.[0], a.hover, a.upload && a.at]).filter(Boolean)) {
     const box = await page.locator(sel).first().boundingBox({ timeout: 1000 }).catch(() => null);
     if (box) boxes.push(box);
   }
