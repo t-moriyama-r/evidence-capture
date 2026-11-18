@@ -315,6 +315,9 @@ Playwright MCP は使わない(MCP では録画できず、MCP のブラウザ�
 | 修正前の「数秒かかる」が動画で短く見える | スクショや `cut` で録画を止めた区間が詰まっている。時間が論点の修正なら、`timer` で実際の時間を画面に出して測る(上記「見せ方」) |
 | 枠・吹き出しが出てすぐ暗転する / 文字が読めない | `hold` を短くしている。スクショのタイミングのためなら `hold` ではなく `shotAt` を使う。capture.js は読める長さより短い `hold` を延ばす |
 | 枠の中が空(スナックバーなどが消えた後) | 自動で消える表示。`{ "hover": "<その要素>" }` を最後の操作にして消えないようにする |
+| `annotate` で `is not a valid selector`(`:has-text` など) | `annotate[].target` はブラウザの CSS セレクタで探す。Playwright の拡張(`:has-text`・`>>`・`text=`)は `actions` の `click` などでしか使えない。文字で絞るときは `"target": ".dialog", "text": "見出しの文字"` のように `text` を足す |
+| 1 回目の動画が消えた | 動画は `<label>.webm` に書くので、同じ `label` の config を続けて撮ると上書きされる。本題と「変わらないこと」などを別の config で撮るときは `label` を分け(例: `before-unchanged`)、帯の札は `banner` で決める |
+| 「別のタブで操作した後」を撮りたい | capture.js は 1 つのタブしか操作しない。もう 1 つのタブは別のプロセス(ログイン済みのブラウザで動く手順)で開いておき、capture.js が書くスクショ(`<label>_<name>.png`)ができたのを合図に操作させる。capture.js 側はその間を `{ "wait": <ms>, "cut": true }` で詰めて待つ。https のページから `fetch("http://localhost:…")` で合図を送る方法は、ブラウザに止められて届かない |
 
 ## 注意事項
 
