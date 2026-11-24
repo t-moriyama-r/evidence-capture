@@ -14,6 +14,8 @@
 //   "video": true,                          // 動画を録るか(省略時 true)
 //   "apiRewrite": { "from": "https://localhost:8888/", "to": "https://localhost:8889/" },  // API の向き先を差し替える(省略可。
 //                                           // 修正後の API を worktree の検証用コンテナで立てたときに、画面はそのまま修正後を撮る)
+//   "fulfill": [ { "url": "https://example.com/assets/app.js", "path": "/tmp/app.js" } ],  // 指定した URL の応答を手元のファイルに
+//                                           // 差し替える(省略可。contentType は拡張子から決まる。差し替えた内容は証跡の説明に書く)
 //   "ignoreHTTPSErrors": true,              // 開発サーバーの自己署名証明書を通すか(省略時 true。localhost 以外を撮るなら false 推奨)
 //   "profile": "<Chrome のプロファイルのディレクトリ>", // ログイン済みのプロファイルで撮る(省略時は使い捨て)。GitHub の Actions のログなど、
 //                                           // ログインしないと見られない画面に使う。github-attach.js login のプロファイルを指定できる
@@ -303,6 +305,10 @@ async function main() {
     if (config.apiRewrite) {
       const { from, to } = config.apiRewrite;
       await context.route(`${from}**`, (route) => route.continue({ url: route.request().url().replace(from, to) }));
+    }
+    // 配信されるファイルを手元のファイルに差し替える(本番相当のサイトで、画面の一部の動きだけを止めて撮る場合など)
+    for (const { url, path: file } of config.fulfill || []) {
+      await context.route(url, (route) => route.fulfill({ path: file }));
     }
     const page = await context.newPage();
     if (config.profile) await page.setViewportSize(viewport);
