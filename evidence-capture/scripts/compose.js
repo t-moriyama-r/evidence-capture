@@ -15,6 +15,8 @@
 //       "point": "在庫：空欄 → 「0」" },
 //     { "name": "in-stock", "unchanged": true, ... }  // 変更がないことを確かめるケース。修正前の列見出しを緑の「修正前・修正不要」にする
 //   ],
+//   "colors": { "before": "#1565c0", "after": "#d32f2f", "point": "#d32f2f" },  // 列見出しと要点の枠の色(省略時は修正前=赤・修正後=緑・要点=緑)。
+//                                           // レビューの指摘のように「操作する前(正しい)→操作した後(誤り)」を並べるときに右を赤にする。compare[] の要素ごとにも指定できる
 //   "layout": "column"                      // 修正前を上・修正後を下に並べる(省略時は左右)。CSV の表のような横長の画像は
 //                                           // 左右だと縮んで読めないのでこちらにする。compare[] の要素ごとにも指定できる
 // }
@@ -29,6 +31,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 function compareHtml(cfg, c, beforeUrl, afterUrl) {
   const L = { ...LABELS, ...cfg.labels };
+  // 不具合の指摘では左が正しい状態・右が誤った状態になるので、見出しと要点の枠の色を差し替えられるようにする
+  const C = { before: "#d32f2f", after: "#2e7d32", point: "#2e7d32", ...cfg.colors, ...c.colors };
   const column = (c.layout || cfg.layout) === "column";
   const col = (tag, color, url) => `<div class="col"><div class="tag" style="background:${color}">${esc(tag)}</div><img src="${url}"></div>`;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -36,7 +40,7 @@ function compareHtml(cfg, c, beforeUrl, afterUrl) {
     #wrap{display:inline-block;padding:20px 24px;background:#f4f4f4}
     .head{font-size:20px;font-weight:700;color:#222;margin-bottom:6px}
     .point{display:inline-block;margin:4px 0 14px;padding:8px 14px;background:#fffef5;border:3px solid #2e7d32;border-radius:6px;
-      font-size:16px;font-weight:700;color:#222;box-shadow:0 3px 10px rgba(0,0,0,.2)}
+      font-size:16px;font-weight:700;color:#222;box-shadow:0 3px 10px rgba(0,0,0,.2);border-color:${C.point}}
     .row{display:flex;gap:${column ? "10px" : "24px"};align-items:flex-start;flex-direction:${column ? "column" : "row"}}
     .col{display:flex;flex-direction:column;gap:8px}
     .tag{align-self:flex-start;color:#fff;font-size:18px;font-weight:700;padding:4px 16px;border-radius:4px}
@@ -45,7 +49,7 @@ function compareHtml(cfg, c, beforeUrl, afterUrl) {
   </style></head><body><div id="wrap">
     <div class="head">${esc(cfg.title)}${c.title ? "　／　" + esc(c.title) : ""}</div>
     ${c.point ? `<div class="point">${esc(c.point)}</div>` : ""}
-    <div class="row">${c.unchanged ? col(L.unchanged, "#2e7d32", beforeUrl) : col(L.before, "#d32f2f", beforeUrl)}<div class="arrow">${column ? "⬇" : "➡"}</div>${col(L.after, "#2e7d32", afterUrl)}</div>
+    <div class="row">${c.unchanged ? col(L.unchanged, "#2e7d32", beforeUrl) : col(L.before, C.before, beforeUrl)}<div class="arrow">${column ? "⬇" : "➡"}</div>${col(L.after, C.after, afterUrl)}</div>
   </div></body></html>`;
 }
 
