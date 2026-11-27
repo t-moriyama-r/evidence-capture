@@ -222,13 +222,19 @@ window.__annot = (() => {
   }
   function drawNotes(spec) {
     if (!(spec.notes || []).length) return;
-    // 下部の説明は、ここまでの範囲の下に左から横並びで置く
+    // 下部の説明は、ここまでの範囲の下に左から横並びで置く。
+    // 画面の右端を越えるときは次の段に折り返し、1枚で画面より広いときは画面の幅に縮める（右端で切れて読めなくなるため）
     const base = parts.length ? union(parts) : { x: 20, y: 20, w: 0, h: 0 };
-    let x = base.x + 10;
-    const y = base.y + base.h + 30;
+    const left = scrollX + 10, right = scrollX + document.documentElement.clientWidth - 20;
+    const x0 = Math.max(left, Math.min(base.x + 10, right - 200));
+    let x = x0, y = base.y + base.h + 30, rowBottom = y;
     for (const nt of spec.notes) {
-      const nr = rect(note(x, y, nt.width || 600, nt.html, color(nt.color)));
+      const w = Math.min(nt.width || 600, right - left);
+      if (x > x0 && x + w > right) { x = x0; y = rowBottom + 20; }
+      if (x + w > right) x = Math.max(left, right - w);
+      const nr = rect(note(x, y, w, nt.html, color(nt.color)));
       parts.push(nr);
+      rowBottom = Math.max(rowBottom, nr.y + nr.h);
       x = nr.x + nr.w + 30;
     }
   }
