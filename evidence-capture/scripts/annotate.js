@@ -199,7 +199,10 @@ window.__annot = (() => {
   function drawOne(a, el, num) {
     const c = color(a.color), r = rect(el);
     const out = [r];
-    box(r, c, a.fill !== false, num);
+    const bx = box(r, c, a.fill !== false, num);
+    // モーダルなど画面に固定された所の対象は、画面を送ると枠だけが動いてずれるので、fitView で送らないよう印を付ける
+    const fixedCtx = inFixed(el);
+    if (fixedCtx) bx.dataset.fixed = "1";
     for (const cell of a.cells || []) out.push(...ring(textRect(findCell(el, cell)), c, cell.label));
     if (!a.note) return out;
     const w = a.width, pos = a.pos || "right";
@@ -216,6 +219,7 @@ window.__annot = (() => {
     const nr = rect(n);
     out.push(nr);
     n.classList.add("__annot-note");
+    if (fixedCtx) n.dataset.fixed = "1";
     const meta = { r, c, part: nr, arrow: null };
     noteMeta.set(n, meta);
     // 吹き出しが対象と重なる（横長の行など）場合は矢印を描かない
@@ -366,7 +370,8 @@ window.__annot = (() => {
   }
   // 録画に映るのは画面（ビューポート）だけなので、枠・吹き出しが画面の外や帯の裏にはみ出すと、動画では読めない
   // （スクショはページ全体から切り抜くので気づきにくい）。描いた後に次の順で画面に収める:
-  //   1. 全体が帯を除いた画面の高さに入るなら、画面を送って全体を見せる（対象の見え方は変えず、位置だけずらす）
+  //   1. 全体が帯を除いた画面の高さに入るなら、画面を送って全体を見せる（対象の見え方は変えず、位置だけずらす）。
+  //      対象がモーダルなど画面に固定された所にあるときは送らない（枠だけが動いてずれるため）
   //   2. それでもはみ出す吹き出し（全体が画面より高い・ページが送れない）は、画面の中で枠や他の吹き出しと重ならない、
   //      元の位置に近い所へ移し、矢印を引き直す
   // 返り値の scrolled（送った px）・moved（移した吹き出しの数）・off（それでも収まらない吹き出しの数）を capture.js が知らせる
@@ -376,6 +381,14 @@ window.__annot = (() => {
     return edge === "top" ? { top: h + 8, bottom: innerHeight - 8 } : { top: 8, bottom: innerHeight - h - 8 };
   }
   const markEls = () => [...document.querySelectorAll(".__annot-mark")];
+  // 要素が画面に固定された所（position: fixed / sticky の中。モーダル・固定の見出しなど）にあるか
+  function inFixed(el) {
+    for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const p = getComputedStyle(e).position;
+      if (p === "fixed" || p === "sticky") return true;
+    }
+    return false;
+  }
   function arrowBetween(nr, r, c) {
     const ox = nr.x < r.x + r.w && nr.x + nr.w > r.x, oy = nr.y < r.y + r.h && nr.y + nr.h > r.y;
     if (ox && oy) return null;
@@ -395,7 +408,10 @@ window.__annot = (() => {
     let rs = vrs();
     const lo = Math.min(...rs.map((r) => r.top)), hi = Math.max(...rs.map((r) => r.bottom));
     let d = 0;
-    if (hi > bottom && lo > top) d = Math.min(hi - bottom, lo - top);
+    // 固定された所の対象があるときは送らない（送ると、ページと一緒に動く枠と、動かない対象がずれる）。吹き出しを移すだけにする
+    const locked = markEls().some((e) => e.dataset.fixed === "1");
+    if (locked) {}
+    else if (hi > bottom && lo > top) d = Math.min(hi - bottom, lo - top);
     else if (lo < top && hi < bottom) d = -Math.min(top - lo, bottom - hi);
     if (d) {
       const y0 = scrollY;
