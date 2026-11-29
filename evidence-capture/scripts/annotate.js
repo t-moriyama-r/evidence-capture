@@ -52,6 +52,8 @@ window.__annot = (() => {
   const add = (el) => { el.classList.add("__annot"); document.body.appendChild(el); return el; };
   // 切り抜き範囲に含める矩形（draw / apply で集め、shot / apply の最後で使う）
   let parts = [];
+  // 吹き出しごとの、指す対象の矩形・色・矢印・切り抜き範囲の矩形（fitView で吹き出しを移したときに矢印と切り抜きを合わせる）
+  const noteMeta = new WeakMap();
 
   function ensureStyle() {
     if (document.getElementById("__annot-style")) return;
@@ -173,10 +175,15 @@ window.__annot = (() => {
       `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="3" marker-end="url(#${id})"/>`;
     svg.classList.add("__annot");
     document.body.appendChild(svg);
+    return svg;
   }
   // 対象以外を暗くする。複数の対象を同時に明るく抜ける
+  // fitView で画面を送ったり吹き出しを移したりしたら、広がったページの全体を覆うように描き直す（lastSpot を使う）
+  let lastSpot = null;
   function spotlight(rs) {
     if (!rs.length) return;
+    lastSpot = rs;
+    document.querySelector(".__annot-spot")?.remove();
     const W = document.documentElement.scrollWidth, H = document.documentElement.scrollHeight;
     const holes = rs.map((r) => `M${r.x - 10},${r.y - 10} h${r.w + 20} v${r.h + 20} h${-(r.w + 20)} Z`).join(" ");
     const ns = "http://www.w3.org/2000/svg";
@@ -184,7 +191,7 @@ window.__annot = (() => {
     Object.assign(svg.style, { position: "absolute", left: 0, top: 0, zIndex: 99997, pointerEvents: "none" });
     svg.setAttribute("width", W); svg.setAttribute("height", H);
     svg.innerHTML = `<path fill-rule="evenodd" fill="rgba(0,0,0,.32)" d="M0,0 H${W} V${H} H0 Z ${holes}"/>`;
-    svg.classList.add("__annot");
+    svg.classList.add("__annot", "__annot-spot");
     document.body.appendChild(svg);
   }
 
@@ -208,16 +215,19 @@ window.__annot = (() => {
     if (a.x == null && rect(n).x + rect(n).w > right) n.style.left = Math.max(scrollX + 10, right - rect(n).w) + "px";
     const nr = rect(n);
     out.push(nr);
+    n.classList.add("__annot-note");
+    const meta = { r, c, part: nr, arrow: null };
+    noteMeta.set(n, meta);
     // 吹き出しが対象と重なる（横長の行など）場合は矢印を描かない
     const overlap = nr.x < r.x + r.w && nr.x + nr.w > r.x && nr.y < r.y + r.h && nr.y + nr.h > r.y;
     if (overlap) return out;
     // 上下の矢印は、先端を必ず対象の幅の中に置く（吹き出しが寄せられて対象とずれても、対象を指すように斜めにする）
     const within = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
     const tipX = within(nr.x + 40, r.x + 20, r.x + r.w - 20), tailX = within(tipX, nr.x + 20, nr.x + nr.w - 20);
-    if (pos === "below") arrow(tailX, nr.y - 2, tipX, r.y + r.h + 8, c);
-    else if (pos === "above") arrow(tailX, nr.y + nr.h + 2, tipX, r.y - 8, c);
-    else if (pos === "left") arrow(nr.x + nr.w + 2, r.y + r.h / 2, r.x - 10, r.y + r.h / 2, c);
-    else arrow(nr.x - 2, r.y + r.h / 2, r.x + r.w + 10, r.y + r.h / 2, c);
+    if (pos === "below") meta.arrow = arrow(tailX, nr.y - 2, tipX, r.y + r.h + 8, c);
+    else if (pos === "above") meta.arrow = arrow(tailX, nr.y + nr.h + 2, tipX, r.y - 8, c);
+    else if (pos === "left") meta.arrow = arrow(nr.x + nr.w + 2, r.y + r.h / 2, r.x - 10, r.y + r.h / 2, c);
+    else meta.arrow = arrow(nr.x - 2, r.y + r.h / 2, r.x + r.w + 10, r.y + r.h / 2, c);
     return out;
   }
   function drawNotes(spec) {
@@ -232,8 +242,11 @@ window.__annot = (() => {
       const w = Math.min(nt.width || 600, right - left);
       if (x > x0 && x + w > right) { x = x0; y = rowBottom + 20; }
       if (x + w > right) x = Math.max(left, right - w);
-      const nr = rect(note(x, y, w, nt.html, color(nt.color)));
+      const el = note(x, y, w, nt.html, color(nt.color));
+      const nr = rect(el);
       parts.push(nr);
+      el.classList.add("__annot-note");
+      noteMeta.set(el, { r: null, part: nr, arrow: null });
       rowBottom = Math.max(rowBottom, nr.y + nr.h);
       x = nr.x + nr.w + 30;
     }
@@ -286,6 +299,7 @@ window.__annot = (() => {
   }
   function reset() {
     ensureStyle();
+    lastSpot = null;
     document.querySelectorAll(".__annot").forEach((e) => e.remove());
     parts = [];
   }
@@ -350,6 +364,79 @@ window.__annot = (() => {
     placeBanner(b, !instant);
     return edge;
   }
+  // 録画に映るのは画面（ビューポート）だけなので、枠・吹き出しが画面の外や帯の裏にはみ出すと、動画では読めない
+  // （スクショはページ全体から切り抜くので気づきにくい）。描いた後に次の順で画面に収める:
+  //   1. 全体が帯を除いた画面の高さに入るなら、画面を送って全体を見せる（対象の見え方は変えず、位置だけずらす）
+  //   2. それでもはみ出す吹き出し（全体が画面より高い・ページが送れない）は、画面の中で枠や他の吹き出しと重ならない、
+  //      元の位置に近い所へ移し、矢印を引き直す
+  // 返り値の scrolled（送った px）・moved（移した吹き出しの数）・off（それでも収まらない吹き出しの数）を capture.js が知らせる
+  function band() {
+    const b = document.querySelector(".__annot-banner");
+    const h = b ? b.offsetHeight : 0;
+    return edge === "top" ? { top: h + 8, bottom: innerHeight - 8 } : { top: 8, bottom: innerHeight - h - 8 };
+  }
+  const markEls = () => [...document.querySelectorAll(".__annot-mark")];
+  function arrowBetween(nr, r, c) {
+    const ox = nr.x < r.x + r.w && nr.x + nr.w > r.x, oy = nr.y < r.y + r.h && nr.y + nr.h > r.y;
+    if (ox && oy) return null;
+    const within = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+    const tipX = within(nr.x + 40, r.x + 20, r.x + r.w - 20), tailX = within(tipX, nr.x + 20, nr.x + nr.w - 20);
+    const cy = r.y + r.h / 2, tailY = within(cy, nr.y + 10, nr.y + nr.h - 10);
+    if (nr.y >= r.y + r.h) return arrow(tailX, nr.y - 2, tipX, r.y + r.h + 8, c);
+    if (nr.y + nr.h <= r.y) return arrow(tailX, nr.y + nr.h + 2, tipX, r.y - 8, c);
+    if (nr.x >= r.x + r.w) return arrow(nr.x - 2, tailY, r.x + r.w + 10, cy, c);
+    return arrow(nr.x + nr.w + 2, tailY, r.x - 10, cy, c);
+  }
+  function fitView() {
+    const out = { scrolled: 0, moved: 0, off: 0 };
+    if (!markEls().length) return out;
+    let { top, bottom } = band();
+    const vrs = () => markEls().map((e) => e.getBoundingClientRect());
+    let rs = vrs();
+    const lo = Math.min(...rs.map((r) => r.top)), hi = Math.max(...rs.map((r) => r.bottom));
+    let d = 0;
+    if (hi > bottom && lo > top) d = Math.min(hi - bottom, lo - top);
+    else if (lo < top && hi < bottom) d = -Math.min(top - lo, bottom - hi);
+    if (d) {
+      const y0 = scrollY;
+      scrollTo({ top: y0 + d, behavior: "instant" });
+      out.scrolled = Math.round(scrollY - y0);
+      if (out.scrolled) {
+        const pin = document.createElement("div");
+        Object.assign(pin.style, { position: "absolute", left: 0, top: scrollY + innerHeight - 1 + "px", width: "1px", height: "1px", visibility: "hidden", pointerEvents: "none" });
+        add(pin);
+      }
+    }
+    ({ top, bottom } = band());
+    const W = document.documentElement.clientWidth;
+    for (const n of document.querySelectorAll(".__annot-note")) {
+      const r = n.getBoundingClientRect();
+      if (r.top >= top && r.bottom <= bottom) continue;
+      if (r.height > bottom - top) continue;
+      const obs = markEls().filter((e) => e !== n && !n.contains(e)).map((e) => e.getBoundingClientRect());
+      let best = null;
+      for (let y = top; y + r.height <= bottom; y += 8) {
+        for (let x = 10; x + r.width <= W - 20; x += 16) {
+          const ov = obs.reduce((s, o) => s + Math.max(0, Math.min(x + r.width, o.right) - Math.max(x, o.left)) * Math.max(0, Math.min(y + r.height, o.bottom) - Math.max(y, o.top)), 0);
+          const score = ov * 1000 + Math.hypot(x - r.left, y - r.top);
+          if (!best || score < best.score) best = { x, y, score };
+        }
+      }
+      if (!best) continue;
+      n.style.left = best.x + scrollX + "px";
+      n.style.top = best.y + scrollY + "px";
+      const m = noteMeta.get(n);
+      if (m) {
+        m.arrow?.remove();
+        m.arrow = m.r ? arrowBetween(rect(n), m.r, m.c) : null;
+        Object.assign(m.part, rect(n));
+      }
+      out.moved++;
+    }
+    if ((out.scrolled || out.moved) && lastSpot && document.querySelector(".__annot-spot")) spotlight(lastSpot);
+    out.off = [...document.querySelectorAll(".__annot-note")].map((e) => e.getBoundingClientRect()).filter((r) => r.top < top - 1 || r.bottom > bottom + 1).length;
+    return out;
+  }
   // 描いた枠・番号・吹き出しが帯に隠れないようにする
   function avoidMarks() {
     return avoid([...document.querySelectorAll(".__annot-mark")].map((e) => e.getBoundingClientRect()));
@@ -361,7 +448,7 @@ window.__annot = (() => {
       spot: spec.spotlight !== false,
     });
     if (!missing.length) avoidMarks();
-    return { missing };
+    return { missing, fit: missing.length ? null : fitView() };
   }
   // 前提条件の枠と吹き出し。p は1件か配列。前の前提を消してから描き、次の showPremise か clearPremise で消える
   // (常時出すと画面の情報量が増えるため。検索した時点と、画面が変わって前提のデータが見えた時点ごとに示す)
@@ -377,7 +464,7 @@ window.__annot = (() => {
     }
     document.querySelectorAll(".__annot").forEach((e) => { if (!before.has(e)) e.classList.add("__annot-premise"); });
     avoidMarks();
-    return { missing };
+    return { missing, fit: fitView() };
   }
   function clearPremise() {
     document.querySelectorAll(".__annot-premise").forEach((e) => e.remove());

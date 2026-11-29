@@ -225,8 +225,9 @@ async function runActions(page, actions, { cursor, recorder, beforeResume } = {}
     // 画面が変わって前提のデータが見えたところで、前提が満たされていることを枠と吹き出しで示し、読める長さだけ見せる。
     // 前の前提は消える(この前提は次の premise か clearPremise、actions の終わりで消える)
     if (a.premise) {
-      const { missing } = await page.evaluate((pr) => window.__annot.showPremise(pr), a.premise);
+      const { missing, fit } = await page.evaluate((pr) => window.__annot.showPremise(pr), a.premise);
       if (missing.length) throw new Error(`前提の対象が見つかりません: ${missing.join(" / ")}`);
+      reportFit("操作の途中の前提", fit);
       const ps = Array.isArray(a.premise) ? a.premise : [a.premise];
       await sleep(a.hold ?? readableMs({ annotate: ps }));
     }
@@ -239,6 +240,17 @@ async function waitTimerDone(page, minMs) {
     const s = window.__annot?.timerState?.();
     return !s || (s.done && s.elapsed >= min);
   }, minMs, { timeout: 60000, polling: 100 });
+}
+
+// 枠・吹き出しが録画に映る範囲(画面)からはみ出したときの annotate.js の始末(fitView の結果)を知らせ、ページの結果に残す。
+// 送った・移しただけなら読めるが、off(収まらない吹き出し)があると動画で読めないので、文を短くするなどして撮り直す
+let fitLog = [];
+function reportFit(where, fit) {
+  if (!fit || !(fit.scrolled || fit.moved || fit.off)) return;
+  fitLog.push({ where, ...fit });
+  const done = [fit.scrolled && `画面を ${fit.scrolled}px 送った`, fit.moved && `吹き出し ${fit.moved} 個を画面の中へ移した`].filter(Boolean).join("・");
+  if (done) console.error(`${where}: 枠・吹き出しが画面からはみ出すので、${done}`);
+  if (fit.off) console.error(`${where}: ※ 吹き出し ${fit.off} 個が画面に収まらず、動画では読めない(文を短くする・width を広げる・pos を変える)`);
 }
 
 // 吹き出し・説明を読み切るのに要る時間(ms)。日本語を 1 秒に 10 文字ほど読む前提で、目を移す時間を足す。
@@ -345,8 +357,9 @@ async function main() {
         // 帯のスライドインは最初の画面にも入れ、何を目的にした確認かへ視線を誘導する
         const drawAnnotations = async () => {
           if (!annotated) return;
-          const { missing } = await page.evaluate((s) => window.__annot.draw(s), spec);
+          const { missing, fit } = await page.evaluate((s) => window.__annot.draw(s), spec);
           if (missing.length) throw new Error(`${p.name}: 注釈の対象が見つかりません: ${missing.join(" / ")}`);
+          reportFit(p.name, fit);
         };
         if (annotated || p.title || p.caption) await page.evaluate(([s, o]) => window.__annot.showBanner(s, o), [spec, banner]);
         if (!p.actions?.length) await drawAnnotations();
@@ -357,8 +370,9 @@ async function main() {
         if (p.actions?.length) {
           await sleep(300);
           if (p.premise) {
-            const { missing } = await page.evaluate((pr) => window.__annot.showPremise(pr), p.premise);
+            const { missing, fit } = await page.evaluate((pr) => window.__annot.showPremise(pr), p.premise);
             if (missing.length) throw new Error(`${p.name}: 前提の対象が見つかりません: ${missing.join(" / ")}`);
+            reportFit(`${p.name}(前提)`, fit);
             await sleep(p.premise.hold ?? 3000);
           }
           // 操作で画面が再読み込みされた場合はヘルパーを入れ直す
@@ -398,7 +412,8 @@ async function main() {
         // 最後の画面は暗転させずに終える(読める長さは showFor で見せ終わっているので、それ以上は止まった画面を足さない)
         if (index < pages.length - 1) await page.evaluate(() => window.__annot.leave());
         await recorder.pause();
-        results.push({ name: p.name, url: page.url(), screenshot: shot, read });
+        results.push({ name: p.name, url: page.url(), screenshot: shot, read, ...(fitLog.length ? { fit: fitLog } : {}) });
+        fitLog = [];
         continue;
       }
 
