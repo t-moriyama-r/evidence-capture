@@ -16,6 +16,9 @@
 //                                           // 修正後の API を worktree の検証用コンテナで立てたときに、画面はそのまま修正後を撮る)
 //   "fulfill": [ { "url": "https://example.com/assets/app.js", "path": "/tmp/app.js" } ],  // 指定した URL の応答を手元のファイルに
 //                                           // 差し替える(省略可。contentType は拡張子から決まる。差し替えた内容は証跡の説明に書く)
+//   "block": [ { "url": "https://api.example.com/**", "methods": ["POST"], "allow": "getStatus" } ],  // 書き込みの通信を止める(省略可)。
+//                                           // url は Playwright の route の glob。methods の既定は POST・PUT・PATCH・DELETE。allow(正規表現)に
+//                                           // 当たる URL は止めない。共有の環境で、保存の前の検証だけを撮るときの安全策。止めた通信は結果の blocked に出る
 //   "ignoreHTTPSErrors": true,              // 開発サーバーの自己署名証明書を通すか(省略時 true。localhost 以外を撮るなら false 推奨)
 //   "profile": "<Chrome のプロファイルのディレクトリ>", // ログイン済みのプロファイルで撮る(省略時は使い捨て)。GitHub の Actions のログなど、
 //                                           // ログインしないと見られない画面に使う。github-attach.js login のプロファイルを指定できる
@@ -58,6 +61,7 @@
 //       "annotate": [ { "target": "span.stock", "color": "green", "note": "「0」と表示される", "pos": "below" } ],
 //       "clip": [ "main" ],                  // スクショに必ず含める範囲(省略時は注釈と対象だけ)
 //       "actions": [ { "click": "セレクタ" }, { "fill": ["セレクタ", "値"] }, { "hover": "セレクタ" }, { "press": "Escape" },
+//                    // fill に "instant": true を付けると 1 文字ずつ打たずに一度に入れる(上限の文字数を試す長い値など)
 //                    { "blur": "セレクタ" }, { "waitEnabled": "セレクタ" }, { "waitText": "表示を待つ文字列" },
 //                    { "waitUrl": "/items/" }, { "waitUrlNot": "/login" }, { "waitFor": "セレクタ" }, { "wait": 1000 },
 //                    { "select": ["select のセレクタ", "選択肢の value"] },
@@ -172,7 +176,11 @@ async function runActions(page, actions, { cursor, recorder, beforeResume } = {}
     }
     if (a.fill) {
       const loc = page.locator(a.fill[0]).first();
-      if (cursor) {
+      // "instant": true は 1 文字ずつ打たずに一度に入れる(上限の文字数を試す長い文字列など、打つ様子を見せなくてよい値)
+      if (cursor && a.instant) {
+        await pointAt(page, loc);
+        await loc.fill(resolveValue(a.fill[1]));
+      } else if (cursor) {
         await pointAt(page, loc);
         await loc.fill("");
         await loc.pressSequentially(resolveValue(a.fill[1]), { delay: 120 });
@@ -322,6 +330,20 @@ async function main() {
     for (const { url, path: file } of config.fulfill || []) {
       await context.route(url, (route) => route.fulfill({ path: file }));
     }
+    // 共有の環境で撮るときに、書き込みの通信を送らずに止める。止めた通信は標準エラーと結果の JSON に出す
+    const blocked = [];
+    for (const rule of config.block || []) {
+      const methods = (rule.methods || ["POST", "PUT", "PATCH", "DELETE"]).map((m) => m.toUpperCase());
+      const allow = rule.allow ? new RegExp(rule.allow) : null;
+      await context.route(rule.url, (route) => {
+        const req = route.request();
+        if (!methods.includes(req.method()) || (allow && allow.test(req.url()))) return route.fallback();
+        const entry = `${req.method()} ${req.url().slice(0, 200)}`;
+        blocked.push(entry);
+        console.error(`blocked: ${entry}`);
+        return route.abort("blockedbyclient");
+      });
+    }
     const page = await context.newPage();
     if (config.profile) await page.setViewportSize(viewport);
     // 注釈は addScriptTag で注入するので、CSP でインラインのスクリプトを禁じているサイト(GitHub など)でも描けるようにする
@@ -433,6 +455,7 @@ async function main() {
       }
       results.push({ name: p.name, url: page.url(), screenshot: shot, read });
     }
+    if (blocked.length) results.push({ blocked });
     if (recorder) results.push({ video: await recorder.save(path.join(outDir, `${label}.webm`)) });
   } finally {
     await chrome.close();
