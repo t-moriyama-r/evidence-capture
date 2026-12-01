@@ -3,6 +3,7 @@
 // 挿入された user-attachments の URL を読み取ってから、コメント欄を空に戻す(コメントは投稿しない)。
 //
 // 使い方:
+//   node github-attach.js mp4 <webm>...                … webm を同じ場所の mp4(H.264)に変換し、作ったパスを出力する(ブラウザから手で上げる前に使う)
 //   node github-attach.js login                       … 初回だけ。Chrome が開くので GitHub にログインする(ログイン済みならすぐ終わる)
 //   node github-attach.js check                       … ログイン状態とセッションの期限を出す(画面は開かない)
 //   node github-attach.js upload <PR の URL> <file>... … 1ファイルずつ添付し、結果を JSON で出力する
@@ -165,13 +166,14 @@ async function currentLogin() {
 
 const [cmd, ...args] = process.argv.slice(2);
 const commands = {
+  mp4: async () => args.forEach((f) => console.log(toMp4(f))),
   login: async () => ((await currentLogin()) ? undefined : login()),
   check: async () => {
     if (!(await currentLogin())) throw new Error("GitHub に未ログインです。`node github-attach.js login` を実行してください");
   },
   upload: () => upload(args[0], args.slice(1)),
 };
-(commands[cmd] ? commands[cmd]() : Promise.reject(new Error("使い方: github-attach.js login | check | upload <PR の URL> <file>...")))
+(commands[cmd] ? commands[cmd]() : Promise.reject(new Error("使い方: github-attach.js mp4 <webm>... | login | check | upload <PR の URL> <file>...")))
   .catch((e) => {
     console.error(e.message || e);
     process.exit(1);

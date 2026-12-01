@@ -12,6 +12,8 @@
 //   "outDir": "/tmp/evidence",              // 出力先(リポジトリの外の一時ディレクトリにすること)
 //   "port": 9330,                           // CDP ポート(同時実行する場合はずらす)
 //   "video": true,                          // 動画を録るか(省略時 true)
+//   "videoPerPage": true,                   // 通しの動画({label}.webm)に加えて、画面ごとの動画({label}_{name}.webm)も書き出す(省略時 false)。
+//                                           // 修正前・修正後の同じ画面を compose-video.js で「修正前 → 修正後」の1本につなぎ、修正対象ごとの動画にするため
 //   "apiRewrite": { "from": "https://localhost:8888/", "to": "https://localhost:8889/" },  // API の向き先を差し替える(省略可。
 //                                           // 修正後の API を worktree の検証用コンテナで立てたときに、画面はそのまま修正後を撮る)
 //   "fulfill": [ { "url": "https://example.com/assets/app.js", "path": "/tmp/app.js" } ],  // 指定した URL の応答を手元のファイルに
@@ -369,6 +371,7 @@ async function main() {
     if (config.login) await login(page, baseUrl, config.login);
 
     for (const [index, p] of pages.entries()) {
+      if (recorder) recorder.setPage(p.name);
       // url を省略したページは、今の画面から actions の操作で続ける(画面上の操作で別の画面へ移る様子を録る場合)
       if (p.url) {
         await gotoSettled(page, toUrl(baseUrl, p.url));
@@ -472,6 +475,7 @@ async function main() {
       results.push({ name: p.name, url: page.url(), screenshot: shot, read });
     }
     if (blocked.length) results.push({ blocked });
+    if (recorder && config.videoPerPage) results.push({ pageVideos: await recorder.savePages(outDir, label) });
     if (recorder) results.push({ video: await recorder.save(path.join(outDir, `${label}.webm`)) });
   } finally {
     await chrome.close();
