@@ -19,6 +19,9 @@
 //   "block": [ { "url": "https://api.example.com/**", "methods": ["POST"], "allow": "getStatus" } ],  // 書き込みの通信を止める(省略可)。
 //                                           // url は Playwright の route の glob。methods の既定は POST・PUT・PATCH・DELETE。allow(正規表現)に
 //                                           // 当たる URL は止めない。共有の環境で、保存の前の検証だけを撮るときの安全策。止めた通信は結果の blocked に出る
+//   "delay": [ { "url": "https://auth.example.com/oauth2/token", "ms": 3000, "methods": ["POST"] } ],  // 指定した通信を、送る前に ms だけ
+//                                           // 待たせる(省略可。methods を省くとすべて)。トークンの更新・API の応答が遅いときの画面を撮るため。
+//                                           // アプリ側に時間切れ(タイムアウト)があれば、それより短くする。遅らせたことは証跡の説明に書く
 //   "ignoreHTTPSErrors": true,              // 開発サーバーの自己署名証明書を通すか(省略時 true。localhost 以外を撮るなら false 推奨)
 //   "profile": "<Chrome のプロファイルのディレクトリ>", // ログイン済みのプロファイルで撮る(省略時は使い捨て)。GitHub の Actions のログなど、
 //                                           // ログインしないと見られない画面に使う。github-attach.js login のプロファイルを指定できる
@@ -61,6 +64,7 @@
 //       "annotate": [ { "target": "span.stock", "color": "green", "note": "「0」と表示される", "pos": "below" } ],
 //       "clip": [ "main" ],                  // スクショに必ず含める範囲(省略時は注釈と対象だけ)
 //       "actions": [ { "click": "セレクタ" }, { "fill": ["セレクタ", "値"] }, { "hover": "セレクタ" }, { "press": "Escape" },
+//                    // click に "force": true を付けると、押せない(disabled)ボタンも押せるようになるのを待たずに押す(押しても何も起きないことを見せる)
 //                    // fill に "instant": true を付けると 1 文字ずつ打たずに一度に入れる(上限の文字数を試す長い値など)
 //                    { "blur": "セレクタ" }, { "waitEnabled": "セレクタ" }, { "waitText": "表示を待つ文字列" },
 //                    { "waitUrl": "/items/" }, { "waitUrlNot": "/login" }, { "waitFor": "セレクタ" }, { "wait": 1000 },
@@ -172,7 +176,8 @@ async function runActions(page, actions, { cursor, recorder, beforeResume } = {}
       if (cursor) await pointAt(page, loc);
       // "timer" を付けたクリックは、押す直前に画面右上のタイマーを始める(画面が until の状態になった瞬間に止まる)
       if (a.timer) await page.evaluate((o) => window.__annot.startTimer(o), a.timer);
-      await loc.click();
+      // "force": true は、押せない(disabled)ボタンでも押せるようになるのを待たずにその位置を押す(押しても何も起きないことを見せる)
+      await loc.click(a.force ? { force: true } : undefined);
     }
     if (a.fill) {
       const loc = page.locator(a.fill[0]).first();
@@ -329,6 +334,17 @@ async function main() {
     // 配信されるファイルを手元のファイルに差し替える(本番相当のサイトで、画面の一部の動きだけを止めて撮る場合など)
     for (const { url, path: file } of config.fulfill || []) {
       await context.route(url, (route) => route.fulfill({ path: file }));
+    }
+    // 指定した通信を、送る前に ms だけ待たせる(遅い回線・混んだ API の再現)。待たせた通信は標準エラーに出す
+    for (const rule of config.delay || []) {
+      const methods = rule.methods ? rule.methods.map((m) => m.toUpperCase()) : null;
+      await context.route(rule.url, async (route) => {
+        const req = route.request();
+        if (methods && !methods.includes(req.method())) return route.fallback();
+        console.error(`delayed ${rule.ms}ms: ${req.method()} ${req.url().slice(0, 200)}`);
+        await new Promise((resolve) => setTimeout(resolve, rule.ms));
+        return route.fallback();
+      });
     }
     // 共有の環境で撮るときに、書き込みの通信を送らずに止める。止めた通信は標準エラーと結果の JSON に出す
     const blocked = [];
