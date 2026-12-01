@@ -150,17 +150,57 @@ function ffmpegCodecs(exe, flag) {
 // Chrome の screencast(画面が変わったときだけフレームが届く)を受け取り、保存時に各フレームの表示時間ぶん複製して 25fps にする。
 const MAX_VIDEO_HEIGHT = 1200;
 
+// 区間(segments)を 1 本の webm に書き出す。同じ設定で書き出すので、できた webm は compose-video.js でそのままつなげる
+async function encodeSegments(segments, viewport, dest) {
+  const fps = 25;
+  // libvpx は高さが 1650px ほどを超えるとメモリを確保できずに落ち、webm が 0 バイトになる。縦横比を保って高さを抑える
+  const shrink = Math.min(1, MAX_VIDEO_HEIGHT / viewport.height);
+  const [width, height] = [Math.round(viewport.width * shrink), Math.round(viewport.height * shrink)];
+  // VP8/VP9(yuv420p)は幅・高さが奇数だと開けない(スマホ幅の 375×667 など)。偶数に切り上げ、増えた 1px は pad で埋める
+  const [outW, outH] = [width + (width % 2), height + (height % 2)];
+  const exe = findFfmpeg();
+  const ff = spawn(exe, [
+    "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "pipe:0", "-y", "-an",
+    "-c:v", webmCodec(exe), "-qmin", "0", "-qmax", "50", "-crf", "8", "-deadline", "realtime", "-speed", "8", "-b:v", "1M", "-threads", "1",
+    "-vf", `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:0:0:gray`, dest,
+  ], { stdio: ["pipe", "ignore", "pipe"] });
+  // ffmpeg が先に落ちると stdin への書き込みが write EOF になり、ffmpeg 自身のエラー(close で出す)より先に落ちて原因が隠れる
+  ff.stdin.on("error", () => {});
+  let err = "";
+  ff.stderr.on("data", (d) => (err += d));
+  const done = new Promise((resolve, reject) => ff.on("close", (code) => (code ? reject(new Error(`ffmpeg: ${err}`)) : resolve())));
+  let carry = 0;
+  for (const seg of segments) {
+    const frames = seg.frames.sort((a, b) => a.t - b.t);
+    frames.forEach((f, i) => {
+      const until = i + 1 < frames.length ? frames[i + 1].t : seg.end;
+      carry += Math.max(0, until - f.t) * fps;
+      const n = Math.floor(carry);
+      carry -= n;
+      for (let k = 0; k < Math.max(n, i === 0 ? 1 : 0); k++) ff.stdin.write(f.data);
+    });
+  }
+  ff.stdin.end();
+  await done;
+  return dest;
+}
+
 async function createRecorder(page, viewport) {
   const cdp = await page.context().newCDPSession(page);
   const segments = [];
   let current = null;
+  let pageName = null;
   cdp.on("Page.screencastFrame", ({ data, sessionId, metadata }) => {
     cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
     if (current) current.frames.push({ t: metadata.timestamp ?? Date.now() / 1000, data: Buffer.from(data, "base64") });
   });
   return {
+    // これから録る区間がどの画面(pages[].name)のものかを覚える。savePages で画面ごとの動画に分けるため
+    setPage(name) {
+      pageName = name;
+    },
     async resume() {
-      current = { frames: [], end: null };
+      current = { frames: [], end: null, page: pageName };
       segments.push(current);
       // 画面が変わらないとフレームが届かないため、区間の最初の1枚は自分で撮る
       const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 90 });
@@ -172,38 +212,18 @@ async function createRecorder(page, viewport) {
       if (current) current.end = Date.now() / 1000;
       current = null;
     },
+    // 画面ごとの動画({prefix}_{画面名}.webm)を書き出す。save より前に呼ぶ(save は CDP を切る)
+    async savePages(dir, prefix) {
+      if (current) await this.pause();
+      const out = {};
+      for (const name of [...new Set(segments.map((s) => s.page).filter(Boolean))]) {
+        out[name] = await encodeSegments(segments.filter((s) => s.page === name), viewport, path.join(dir, `${prefix}_${name}.webm`));
+      }
+      return out;
+    },
     async save(dest) {
       if (current) await this.pause();
-      const fps = 25;
-      // libvpx は高さが 1650px ほどを超えるとメモリを確保できずに落ち、webm が 0 バイトになる。縦横比を保って高さを抑える
-      const shrink = Math.min(1, MAX_VIDEO_HEIGHT / viewport.height);
-      const [width, height] = [Math.round(viewport.width * shrink), Math.round(viewport.height * shrink)];
-      // VP8/VP9(yuv420p)は幅・高さが奇数だと開けない(スマホ幅の 375×667 など)。偶数に切り上げ、増えた 1px は pad で埋める
-      const [outW, outH] = [width + (width % 2), height + (height % 2)];
-      const exe = findFfmpeg();
-      const ff = spawn(exe, [
-        "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "pipe:0", "-y", "-an",
-        "-c:v", webmCodec(exe), "-qmin", "0", "-qmax", "50", "-crf", "8", "-deadline", "realtime", "-speed", "8", "-b:v", "1M", "-threads", "1",
-        "-vf", `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:0:0:gray`, dest,
-      ], { stdio: ["pipe", "ignore", "pipe"] });
-      // ffmpeg が先に落ちると stdin への書き込みが write EOF になり、ffmpeg 自身のエラー(close で出す)より先に落ちて原因が隠れる
-      ff.stdin.on("error", () => {});
-      let err = "";
-      ff.stderr.on("data", (d) => (err += d));
-      const done = new Promise((resolve, reject) => ff.on("close", (code) => (code ? reject(new Error(`ffmpeg: ${err}`)) : resolve())));
-      let carry = 0;
-      for (const seg of segments) {
-        const frames = seg.frames.sort((a, b) => a.t - b.t);
-        frames.forEach((f, i) => {
-          const until = i + 1 < frames.length ? frames[i + 1].t : seg.end;
-          carry += Math.max(0, until - f.t) * fps;
-          const n = Math.floor(carry);
-          carry -= n;
-          for (let k = 0; k < Math.max(n, i === 0 ? 1 : 0); k++) ff.stdin.write(f.data);
-        });
-      }
-      ff.stdin.end();
-      await done;
+      await encodeSegments(segments, viewport, dest);
       await cdp.detach().catch(() => {});
       return dest;
     },
