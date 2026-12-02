@@ -70,6 +70,8 @@
 //                    // fill に "instant": true を付けると 1 文字ずつ打たずに一度に入れる(上限の文字数を試す長い値など)
 //                    { "blur": "セレクタ" }, { "waitEnabled": "セレクタ" }, { "waitText": "表示を待つ文字列" },
 //                    { "waitUrl": "/items/" }, { "waitUrlNot": "/login" }, { "waitFor": "セレクタ" }, { "wait": 1000 },
+//                    // 待ち(waitEnabled / waitText / waitUrl / waitUrlNot / waitFor)の上限は既定 60 秒。裏で走るジョブの終わりを待つなど、
+//                    //   もっと掛かる待ちは "timeout": 300000 のように ms で延ばす
 //                    { "select": ["select のセレクタ", "選択肢の value"] },
 //                    { "upload": ["input[type=file]", "ファイルのパス"], "at": "ファイルを選ぶボタン(省略可)" },
 //                    { "eval": "document.title" }, { "scrollY": 400 | "bottom" }, { "goBack": true },
@@ -225,11 +227,11 @@ async function runActions(page, actions, { cursor, recorder, beforeResume } = {}
     if (a.waitTimer) await waitTimerDone(page, a.waitTimer.minMs ?? 0);
     if (cut && !a.waitTimer) await recorder.pause();
     // blur でバリデーションが走ってからボタンが活性化する画面などで使う
-    if (a.waitEnabled) await page.waitForFunction((sel) => { const b = document.querySelector(sel); return b && !b.disabled; }, a.waitEnabled, { timeout: 60000 });
-    if (a.waitText) await page.getByText(a.waitText).first().waitFor({ timeout: 60000 });
-    if (a.waitUrl) await page.waitForURL((u) => u.href.includes(a.waitUrl), { timeout: 60000 });
-    if (a.waitUrlNot) await page.waitForURL((u) => !u.href.includes(a.waitUrlNot), { timeout: 60000 });
-    if (a.waitFor) await page.waitForSelector(a.waitFor, { state: "attached", timeout: 60000 });
+    if (a.waitEnabled) await page.waitForFunction((sel) => { const b = document.querySelector(sel); return b && !b.disabled; }, a.waitEnabled, { timeout: a.timeout ?? 60000 });
+    if (a.waitText) await page.getByText(a.waitText).first().waitFor({ timeout: a.timeout ?? 60000 });
+    if (a.waitUrl) await page.waitForURL((u) => u.href.includes(a.waitUrl), { timeout: a.timeout ?? 60000 });
+    if (a.waitUrlNot) await page.waitForURL((u) => !u.href.includes(a.waitUrlNot), { timeout: a.timeout ?? 60000 });
+    if (a.waitFor) await page.waitForSelector(a.waitFor, { state: "attached", timeout: a.timeout ?? 60000 });
     if (a.wait) await sleep(a.wait);
     if (cut && !a.waitTimer) {
       // 画面が移って帯・カーソルが消えていれば、録画を再開する前に出し直す
