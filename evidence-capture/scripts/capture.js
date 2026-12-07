@@ -53,6 +53,9 @@
 //       "name": "out-of-stock",              // 出力ファイル名(英数字・ハイフン)
 //       "url": "/items/123",
 //       "waitFor": "span.stock",             // 表示完了の目印(省略可。要素が存在すればよく、空でもよい)
+//       "prepare": "<式>",                    // 録画を始める前(録らない区間)にページで実行する式(省略可)。サインイン中のメールアドレスなど、
+//                                           // 動画に映したくないものを隠すのに使う。config の "prepare" は全ページに効く(ページの分より先に実行)。
+//                                           // 操作で画面が読み込み直されたときも、録画を止めたまま実行し直す
 //       "read": ["span.stock"],              // innerText を標準出力に出す要素(省略可)。期待値の判定に使う
 //       "title": "在庫ゼロの商品（商品コード A-100）",     // 帯の見出し
 //       "caption": "在庫が「0」と表示されることを確認",   // 帯の一文(何を見る画面か)
@@ -383,6 +386,12 @@ async function main() {
         await sleep(p.settle ?? 2000);
       }
 
+      // 録画を始める前に、映したくないもの(サインイン中のメールアドレスなど)を隠す。録らない区間で行うので、どのコマにも出ない
+      const prepare = async () => {
+        for (const code of [config.prepare, p.prepare].filter(Boolean)) await page.evaluate(code);
+      };
+      await prepare();
+
       const shot = path.join(outDir, `${label}_${p.name}.png`);
       const annotated = Boolean(p.annotate || p.notes);
       const inject = () => page.addScriptTag({ path: path.join(__dirname, "annotate.js") });
@@ -421,6 +430,7 @@ async function main() {
           // 操作で画面が再読み込みされた場合はヘルパーを入れ直す
           const reinject = async () => {
             if (await page.evaluate(() => Boolean(window.__annot))) return;
+            await prepare();
             await inject();
             await page.evaluate(([s, o]) => window.__annot.showBanner(s, o), [spec, { ...banner, keepEdge: true }]);
           };
