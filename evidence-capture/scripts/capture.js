@@ -21,6 +21,10 @@
 //   "block": [ { "url": "https://api.example.com/**", "methods": ["POST"], "allow": "getStatus" } ],  // 書き込みの通信を止める(省略可)。
 //                                           // url は Playwright の route の glob。methods の既定は POST・PUT・PATCH・DELETE。allow(正規表現)に
 //                                           // 当たる URL は止めない。共有の環境で、保存の前の検証だけを撮るときの安全策。止めた通信は結果の blocked に出る
+//   "rewrite": [ { "url": "**/graphql**", "methods": ["POST"], "bodyMatch": "fetchItems", "script": "/tmp/rewrite.js" } ],  // 指定した通信の
+//                                           // 応答(JSON)を書き換えて返す(省略可)。bodyMatch(正規表現)は送る本文に当たるものだけに絞る。script は
+//                                           // module.exports = (json, { url, body }) => 書き換えた json。環境に無い状態(0 件・エラーの値など)を、
+//                                           // 共有の環境に書き込まずに画面に出すため。書き換えたことと中身は、帯の前提と証跡の説明に必ず書く
 //   "delay": [ { "url": "https://auth.example.com/oauth2/token", "ms": 3000, "methods": ["POST"] } ],  // 指定した通信を、送る前に ms だけ
 //                                           // 待たせる(省略可。methods を省くとすべて)。トークンの更新・API の応答が遅いときの画面を撮るため。
 //                                           // アプリ側に時間切れ(タイムアウト)があれば、それより短くする。遅らせたことは証跡の説明に書く
@@ -353,6 +357,25 @@ async function main() {
         return route.fallback();
       });
     }
+    // 指定した通信の応答(JSON)を、手元のスクリプトで書き換えてから画面に返す。書き換えた通信は標準エラーと結果の JSON に出す
+    const rewritten = [];
+    for (const rule of config.rewrite || []) {
+      const methods = rule.methods ? rule.methods.map((m) => m.toUpperCase()) : null;
+      const bodyMatch = rule.bodyMatch ? new RegExp(rule.bodyMatch) : null;
+      const transform = require(path.resolve(rule.script));
+      await context.route(rule.url, async (route) => {
+        const req = route.request();
+        if (methods && !methods.includes(req.method())) return route.fallback();
+        const body = req.postData() || "";
+        if (bodyMatch && !bodyMatch.test(body)) return route.fallback();
+        const response = await route.fetch();
+        const json = await response.json();
+        const entry = `${req.method()} ${req.url().slice(0, 120)} ${(bodyMatch && body.match(bodyMatch)?.[0]) || ""}`;
+        rewritten.push(entry);
+        console.error(`rewritten: ${entry}`);
+        return route.fulfill({ response, json: transform(json, { url: req.url(), body }) });
+      });
+    }
     // 共有の環境で撮るときに、書き込みの通信を送らずに止める。止めた通信は標準エラーと結果の JSON に出す
     const blocked = [];
     for (const rule of config.block || []) {
@@ -487,6 +510,7 @@ async function main() {
       results.push({ name: p.name, url: page.url(), screenshot: shot, read });
     }
     if (blocked.length) results.push({ blocked });
+    if (rewritten.length) results.push({ rewritten });
     if (recorder && config.videoPerPage) results.push({ pageVideos: await recorder.savePages(outDir, label) });
     if (recorder) results.push({ video: await recorder.save(path.join(outDir, `${label}.webm`)) });
   } finally {
