@@ -25,6 +25,10 @@
 //                                           // 応答(JSON)を書き換えて返す(省略可)。bodyMatch(正規表現)は送る本文に当たるものだけに絞る。script は
 //                                           // module.exports = (json, { url, body }) => 書き換えた json。環境に無い状態(0 件・エラーの値など)を、
 //                                           // 共有の環境に書き込まずに画面に出すため。書き換えたことと中身は、帯の前提と証跡の説明に必ず書く
+//   "fail": [ { "url": "**/graphql**", "methods": ["POST"], "bodyMatch": "fetchItem[\\s\\S]*item-2", "status": 400 } ],  // 指定した通信を
+//                                           // 送らずに、status(既定 500)の応答で失敗させる(省略可)。bodyMatch(正規表現)は送る本文に当たるものだけに絞る。
+//                                           // body を書くとその JSON を応答の本文にする。途中の 1 件だけが失敗したときの画面(エラーの表示・後始末)を、
+//                                           // 共有の環境を壊さずに撮るため。失敗させたことと対象は、帯の前提と証跡の説明に必ず書く。失敗させた通信は結果の failed に出る
 //   "delay": [ { "url": "https://auth.example.com/oauth2/token", "ms": 3000, "methods": ["POST"] } ],  // 指定した通信を、送る前に ms だけ
 //                                           // 待たせる(省略可。methods を省くとすべて)。トークンの更新・API の応答が遅いときの画面を撮るため。
 //                                           // アプリ側に時間切れ(タイムアウト)があれば、それより短くする。遅らせたことは証跡の説明に書く
@@ -376,6 +380,22 @@ async function main() {
         return route.fulfill({ response, json: transform(json, { url: req.url(), body }) });
       });
     }
+    // 指定した通信を失敗させる(途中の 1 件が失敗したときの画面を撮るため)。失敗させた通信は標準エラーと結果の JSON に出す
+    const failed = [];
+    for (const rule of config.fail || []) {
+      const methods = rule.methods ? rule.methods.map((m) => m.toUpperCase()) : null;
+      const bodyMatch = rule.bodyMatch ? new RegExp(rule.bodyMatch) : null;
+      await context.route(rule.url, (route) => {
+        const req = route.request();
+        if (methods && !methods.includes(req.method())) return route.fallback();
+        const body = req.postData() || "";
+        if (bodyMatch && !bodyMatch.test(body)) return route.fallback();
+        const entry = `${req.method()} ${req.url().slice(0, 120)} ${(bodyMatch && body.match(bodyMatch)?.[0].slice(0, 120)) || ""}`;
+        failed.push(entry);
+        console.error(`failed: ${entry}`);
+        return route.fulfill({ status: rule.status || 500, contentType: "application/json", body: JSON.stringify(rule.body || { message: "failed by capture.js" }) });
+      });
+    }
     // 共有の環境で撮るときに、書き込みの通信を送らずに止める。止めた通信は標準エラーと結果の JSON に出す
     const blocked = [];
     for (const rule of config.block || []) {
@@ -510,6 +530,7 @@ async function main() {
       results.push({ name: p.name, url: page.url(), screenshot: shot, read });
     }
     if (blocked.length) results.push({ blocked });
+    if (failed.length) results.push({ failed });
     if (rewritten.length) results.push({ rewritten });
     if (recorder && config.videoPerPage) results.push({ pageVideos: await recorder.savePages(outDir, label) });
     if (recorder) results.push({ video: await recorder.save(path.join(outDir, `${label}.webm`)) });
