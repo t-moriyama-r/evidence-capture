@@ -29,6 +29,9 @@
 //                                           // 送らずに、status(既定 500)の応答で失敗させる(省略可)。bodyMatch(正規表現)は送る本文に当たるものだけに絞る。
 //                                           // body を書くとその JSON を応答の本文にする。途中の 1 件だけが失敗したときの画面(エラーの表示・後始末)を、
 //                                           // 共有の環境を壊さずに撮るため。失敗させたことと対象は、帯の前提と証跡の説明に必ず書く。失敗させた通信は結果の failed に出る
+//                                           // body の代わりに "script" を書くと、module.exports = ({ url, body }) => 応答の JSON を呼んで作る(送る内容を映した応答や、呼ぶたびに
+//                                           // 違う ID を返すため)。"status": 200 と合わせれば、保存の通信を送らずに「保存できた」画面を撮れる。rewrite と同じファイルを
+//                                           // 指せば状態を共有でき、保存したことにした行を一覧の応答に足せる
 //   "delay": [ { "url": "https://auth.example.com/oauth2/token", "ms": 3000, "methods": ["POST"] } ],  // 指定した通信を、送る前に ms だけ
 //                                           // 待たせる(省略可。methods を省くとすべて)。トークンの更新・API の応答が遅いときの画面を撮るため。
 //                                           // アプリ側に時間切れ(タイムアウト)があれば、それより短くする。遅らせたことは証跡の説明に書く
@@ -385,6 +388,7 @@ async function main() {
     for (const rule of config.fail || []) {
       const methods = rule.methods ? rule.methods.map((m) => m.toUpperCase()) : null;
       const bodyMatch = rule.bodyMatch ? new RegExp(rule.bodyMatch) : null;
+      const respond = rule.script ? require(path.resolve(rule.script)) : null;
       await context.route(rule.url, (route) => {
         const req = route.request();
         if (methods && !methods.includes(req.method())) return route.fallback();
@@ -393,7 +397,7 @@ async function main() {
         const entry = `${req.method()} ${req.url().slice(0, 120)} ${(bodyMatch && body.match(bodyMatch)?.[0].slice(0, 120)) || ""}`;
         failed.push(entry);
         console.error(`failed: ${entry}`);
-        return route.fulfill({ status: rule.status || 500, contentType: "application/json", body: JSON.stringify(rule.body || { message: "failed by capture.js" }) });
+        return route.fulfill({ status: rule.status || 500, contentType: "application/json", body: JSON.stringify(respond ? respond({ url: req.url(), body }) : rule.body || { message: "failed by capture.js" }) });
       });
     }
     // 共有の環境で撮るときに、書き込みの通信を送らずに止める。止めた通信は標準エラーと結果の JSON に出す
