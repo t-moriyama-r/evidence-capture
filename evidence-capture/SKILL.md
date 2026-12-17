@@ -362,6 +362,7 @@ Playwright MCP は使わない(MCP では録画できず、MCP のブラウザ�
 | 枠の中が空(スナックバーなどが消えた後) | 自動で消える表示。`{ "hover": "<その要素>" }` を最後の操作にして消えないようにする |
 | `annotate` で `is not a valid selector`(`:has-text` など) | `annotate[].target` はブラウザの CSS セレクタで探す。Playwright の拡張(`:has-text`・`>>`・`text=`)は `actions` の `click` などでしか使えない。文字で絞るときは `"target": ".dialog", "text": "見出しの文字"` のように `text` を足す |
 | 1 回目の動画が消えた | 動画は `<label>.webm` に書くので、同じ `label` の config を続けて撮ると上書きされる。本題と「変わらないこと」などを別の config で撮るときは `label` を分け(例: `before-unchanged`)、帯の札は `banner` で決める |
+| 操作で移った先が XML の画面(ストレージのエラーなど)で、注釈が描けない(`Cannot read properties of undefined (reading 'showBanner')`)・`waitUrl` が時間切れになる | Chrome の XML の表示は、読み込んだ後に文書を組み直すので、注入したヘルパーが消える。本物の画面を一度開き、組み直した後の `document.documentElement.outerHTML` を HTML のファイルに保存して、config の `fulfill` でその URL に返す(見た目は本物と同じになる)。待つのは `waitUrl` ではなく `{ "waitFor": "<その画面の要素>", "cut": true }` にする(`cut` の後でヘルパーと帯が入れ直される)。返したことは帯の前提と証跡の説明に書く |
 | 「別のタブで操作した後」を撮りたい | capture.js は 1 つのタブしか操作しない。もう 1 つのタブは別のプロセス(ログイン済みのブラウザで動く手順)で開いておき、capture.js が書くスクショ(`<label>_<name>.png`)ができたのを合図に操作させる。capture.js 側はその間を `{ "wait": <ms>, "cut": true }` で詰めて待つ。https のページから `fetch("http://localhost:…")` で合図を送る方法は、ブラウザに止められて届かない |
 
 ## 注意事項
