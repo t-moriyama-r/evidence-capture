@@ -21,6 +21,8 @@
 //   "block": [ { "url": "https://api.example.com/**", "methods": ["POST"], "allow": "getStatus" } ],  // 書き込みの通信を止める(省略可)。
 //                                           // url は Playwright の route の glob。methods の既定は POST・PUT・PATCH・DELETE。allow(正規表現)に
 //                                           // 当たる URL は止めない。共有の環境で、保存の前の検証だけを撮るときの安全策。止めた通信は結果の blocked に出る
+//                                           // "fromPage": "<pages[].name>" を書くと、その画面を撮り始めてから効く(block・fail で使える。
+//                                           // 正常な画面 → 読み込み直したら取得に失敗した画面、のように 1 本の中で切り替えるため)
 //   "rewrite": [ { "url": "**/graphql**", "methods": ["POST"], "bodyMatch": "fetchItems", "script": "/tmp/rewrite.js" } ],  // 指定した通信の
 //                                           // 応答(JSON)を書き換えて返す(省略可)。bodyMatch(正規表現)は送る本文に当たるものだけに絞る。script は
 //                                           // module.exports = (json, { url, body }) => 書き換えた json。環境に無い状態(0 件・エラーの値など)を、
@@ -384,6 +386,9 @@ async function main() {
         return route.fulfill({ response, json: transform(json, { url: req.url(), body }) });
       });
     }
+    // "fromPage" を書いた block / fail は、その名前の画面を撮り始めるまで効かせない(正常な画面 → 通信が失敗した画面、を 1 本で撮るため)
+    const startedPages = new Set();
+    const isActive = (rule) => !rule.fromPage || startedPages.has(rule.fromPage);
     // 指定した通信を失敗させる(途中の 1 件が失敗したときの画面を撮るため)。失敗させた通信は標準エラーと結果の JSON に出す
     const failed = [];
     for (const rule of config.fail || []) {
@@ -394,7 +399,7 @@ async function main() {
         const req = route.request();
         if (methods && !methods.includes(req.method())) return route.fallback();
         const body = req.postData() || "";
-        if (bodyMatch && !bodyMatch.test(body)) return route.fallback();
+        if (!isActive(rule) || (bodyMatch && !bodyMatch.test(body))) return route.fallback();
         const entry = `${req.method()} ${req.url().slice(0, 120)} ${(bodyMatch && body.match(bodyMatch)?.[0].slice(0, 120)) || ""}`;
         failed.push(entry);
         console.error(`failed: ${entry}`);
@@ -410,7 +415,7 @@ async function main() {
       const allow = rule.allow ? new RegExp(rule.allow) : null;
       await context.route(rule.url, (route) => {
         const req = route.request();
-        if (!methods.includes(req.method()) || (allow && allow.test(req.url()))) return route.fallback();
+        if (!isActive(rule) || !methods.includes(req.method()) || (allow && allow.test(req.url()))) return route.fallback();
         const entry = `${req.method()} ${req.url().slice(0, 200)}`;
         blocked.push(entry);
         console.error(`blocked: ${entry}`);
@@ -427,6 +432,7 @@ async function main() {
 
     for (const [index, p] of pages.entries()) {
       if (recorder) recorder.setPage(p.name);
+      startedPages.add(p.name);
       // url を省略したページは、今の画面から actions の操作で続ける(画面上の操作で別の画面へ移る様子を録る場合)
       if (p.url) {
         await gotoSettled(page, toUrl(baseUrl, p.url));
