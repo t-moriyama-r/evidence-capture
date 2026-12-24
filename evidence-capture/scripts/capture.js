@@ -34,6 +34,8 @@
 //                                           // body の代わりに "script" を書くと、module.exports = ({ url, body }) => 応答の JSON を呼んで作る(送る内容を映した応答や、呼ぶたびに
 //                                           // 違う ID を返すため)。"status": 200 と合わせれば、保存の通信を送らずに「保存できた」画面を撮れる。rewrite と同じファイルを
 //                                           // 指せば状態を共有でき、保存したことにした行を一覧の応答に足せる
+//                                           // "headers" を書くと応答のヘッダーに足す。画面と別のドメインの API(まだ環境に入っていない API など)を差し替えるときは
+//                                           // { "access-control-allow-origin": "*" } を書く(無いとブラウザが応答を読めない)
 //                                           // script の応答に "$status": 503 を入れると、その呼び出しだけ status を変えられる(途中から失敗する通信など)
 //   "delay": [ { "url": "https://auth.example.com/oauth2/token", "ms": 3000, "methods": ["POST"] } ],  // 指定した通信を、送る前に ms だけ
 //                                           // 待たせる(省略可。methods を省くとすべて)。トークンの更新・API の応答が遅いときの画面を撮るため。
@@ -405,7 +407,7 @@ async function main() {
         console.error(`failed: ${entry}`);
         const json = respond ? respond({ url: req.url(), body }) : rule.body || { message: "failed by capture.js" };
         const status = json?.$status || rule.status || 500;
-        return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(json, (key, value) => (key === "$status" ? undefined : value)) });
+        return route.fulfill({ status, contentType: "application/json", headers: rule.headers, body: JSON.stringify(json, (key, value) => (key === "$status" ? undefined : value)) });
       });
     }
     // 共有の環境で撮るときに、書き込みの通信を送らずに止める。止めた通信は標準エラーと結果の JSON に出す
