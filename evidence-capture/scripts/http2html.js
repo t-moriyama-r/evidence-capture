@@ -3,6 +3,8 @@
 //   <response.txt> は `curl -si` の出力(ステータス行・ヘッダー・空行・本文)。本文が JSON なら整形して表示する。
 //   JSON の各行は data-path 属性(例: "items.0.price")を持つので、capture.js の annotate で
 //   "target": "[data-path=\"items.0.price\"]" と書けば、その行を枠で囲んで吹き出しを付けられる。
+//   リクエストの本文の各行は data-req-path 属性(例: "[data-req-path=\"items.0.price\"]")で指せる。
+//   <response.txt> を - にすると、応答を出さずにリクエストだけの HTML にする(何を送ったかが論点のとき)。
 //   ほかに #request(リクエスト)・#status(ステータス行)・#headers・#body を target に使える。
 // 修正前と修正後で同じリクエストを送り、それぞれをこのスクリプトで HTML にして、capture.js の url に file:/// で渡す。
 // 出力先は一時ディレクトリにすること。認証のヘッダー(Authorization・Cookie)は書き出さない。
@@ -23,7 +25,8 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 // 証跡は公開リポジトリに貼られることがあるので、認証の値は伏せる
 const SECRET_HEADERS = /^(authorization|cookie|set-cookie|x-xsrf-token|x-csrf-token):/i;
 
-const raw = fs.readFileSync(src, "utf8").replace(/\r\n/g, "\n");
+const requestOnly = src === "-";
+const raw = (requestOnly ? "" : fs.readFileSync(src, "utf8")).replace(/\r\n/g, "\n");
 // curl -si はリダイレクトや 100 Continue のたびにヘッダーの塊を出すので、最後の塊を応答として使う
 const blocks = raw.split(/\n\n/);
 let head = blocks[0], bodyStart = 1;
@@ -45,24 +48,20 @@ pre { margin: 0; font: 13px/1.6 Consolas,"Courier New",monospace; white-space: p
 .line { display: block; }
 </style></head><body>
 ${title ? `<h1>${esc(title)}</h1>` : ""}
-<section><h2>リクエスト</h2><pre id="request">${esc(request)}${requestBody ? "\n\n" + esc(prettyText(requestBody)) : ""}</pre></section>
-<section><h2>応答</h2><pre id="status">${esc(statusLine)}</pre><pre id="headers">${esc(headers.join("\n"))}</pre></section>
-<section><h2>応答の本文</h2><pre id="body">${renderBody(body)}</pre></section>
+<section><h2>リクエスト</h2><pre id="request">${esc(request)}${requestBody ? "\n\n" + renderBody(requestBody, "data-req-path") : ""}</pre></section>
+${requestOnly ? "" : `<section><h2>応答</h2><pre id="status">${esc(statusLine)}</pre><pre id="headers">${esc(headers.join("\n"))}</pre></section>
+<section><h2>応答の本文</h2><pre id="body">${renderBody(body)}</pre></section>`}
 </body></html>
 `;
 fs.writeFileSync(out, html);
 console.log(out);
 
-function prettyText(text) {
-  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
-}
-
-// JSON を整形し、各行に data-path を付ける(注釈で特定の項目を指せるように)。JSON でなければそのまま出す
-function renderBody(text) {
+// JSON を整形し、各行に attr(既定は data-path)を付ける(注釈で特定の項目を指せるように)。JSON でなければそのまま出す
+function renderBody(text, attr = "data-path") {
   let value;
   try { value = JSON.parse(text); } catch { return esc(text); }
   const lines = [];
-  const line = (indent, path, s) => lines.push(`<span class="line" data-path="${esc(path)}">${"  ".repeat(indent)}${s}</span>`);
+  const line = (indent, path, s) => lines.push(`<span class="line" ${attr}="${esc(path)}">${"  ".repeat(indent)}${s}</span>`);
   const walk = (v, path, indent, prefix, comma) => {
     if (v !== null && typeof v === "object") {
       const isArr = Array.isArray(v), entries = isArr ? v.map((x, i) => [i, x]) : Object.entries(v);
